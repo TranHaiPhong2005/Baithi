@@ -1,0 +1,63 @@
+
+name: ASP.NET CI-CD
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    name: Build and Deploy ASP.NET
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore ./Baithi/Baithi.csproj
+
+      - name: Build application
+        run: dotnet build ./Baithi/Baithi.csproj --configuration Release --no-restore
+
+      - name: Publish application
+        run: dotnet publish ./Baithi/Baithi.csproj --configuration Release --no-build --output ./release
+
+      - name: Deploy to SmarterASP.NET
+        shell: powershell
+        env:
+          WEBSITE_NAME: ${{ secrets.WEBSITE_NAME }}
+          SERVER_COMPUTER_NAME: ${{ secrets.SERVER_COMPUTER_NAME }}
+          SERVER_USERNAME: ${{ secrets.SERVER_USERNAME }}
+          SERVER_PASSWORD: ${{ secrets.SERVER_PASSWORD }}
+        run: |
+          $msdeploy = "C:\Program Files\IIS\Microsoft Web Deploy V3\msdeploy.exe"
+
+          if (!(Test-Path $msdeploy)) {
+            throw "Microsoft Web Deploy was not found on the GitHub runner."
+          }
+
+          if (!$env:WEBSITE_NAME -or !$env:SERVER_COMPUTER_NAME -or !$env:SERVER_USERNAME -or !$env:SERVER_PASSWORD) {
+            throw "Missing one or more Web Deploy GitHub Secrets."
+          }
+
+          & $msdeploy `
+            -verb:sync `
+            "-source:contentPath=$((Get-Location).Path)\release" `
+            "-dest:contentPath=$env:WEBSITE_NAME,ComputerName=$env:SERVER_COMPUTER_NAME,UserName=$env:SERVER_USERNAME,Password=$env:SERVER_PASSWORD,AuthType=Basic" `
+            -allowUntrusted `
+            -enableRule:AppOffline `
+            -enableRule:DoNotDeleteRule
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Web Deploy failed with exit code $LASTEXITCODE"
+          }
